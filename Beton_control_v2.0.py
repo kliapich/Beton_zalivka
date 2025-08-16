@@ -9,42 +9,48 @@ from openpyxl.styles import Font, Alignment
 
 
 class ConcreteDatabase:
+    """Класс для работы с базой данных SQLite"""
     def __init__(self):
+        # Инициализация соединения с базой данных
         self.conn = sqlite3.connect('concrete.db')
         self.create_tables()
     
     def create_tables(self):
+        """Создание таблиц в базе данных, если они не существуют"""
         scripts = [
+            # Таблица организаций
             """CREATE TABLE IF NOT EXISTS organizations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL UNIQUE,  # Название организации (уникальное)
                 contact TEXT,
                 phone TEXT)""",
+            # Таблица объектов (принадлежат организациям)
             """CREATE TABLE IF NOT EXISTS objects (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                org_id INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                address TEXT,
+                org_id INTEGER NOT NULL,   # ID организации-владельца
+                name TEXT NOT NULL,         # Название объекта
+                address TEXT,              # Адрес объекта
                 FOREIGN KEY (org_id) REFERENCES organizations(id))""",
+            # Таблица данных контроля бетона    
             """CREATE TABLE IF NOT EXISTS constructions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                object_id INTEGER NOT NULL,
-                pour_date TEXT NOT NULL,
-                element TEXT,
-                concrete_class TEXT,
-                frost_resistance TEXT,
-                water_resistance TEXT,
-                supplier TEXT,
-                concrete_passport TEXT,
-                volume_concrete REAL,
-                cubes_count INTEGER,
-                cones_count INTEGER,
-                slump TEXT,
-                temperature TEXT,
-                temp_measurements INTEGER,
-                executor TEXT,
-                act_number TEXT,
-                request_number TEXT,
+                object_id INTEGER NOT NULL,     # ID объекта
+                pour_date TEXT NOT NULL,        # Дата бетонирования
+                element TEXT,                   # Конструктивный элемент
+                concrete_class TEXT,            # Класс бетона
+                frost_resistance TEXT,          # Морозостойкость
+                water_resistance TEXT,          # Водонепроницаемость
+                supplier TEXT,                  # Поставщик бетона
+                concrete_passport TEXT,         # Номер паспорта бетона
+                volume_concrete REAL,           # Объем бетона (м3)
+                cubes_count INTEGER,            # Количество кубиков
+                cones_count INTEGER,            # Количество конусов
+                slump TEXT,                     # Осадка конуса
+                temperature TEXT,               # Температура бетона
+                temp_measurements INTEGER,      # Количество замеров температуры
+                executor TEXT,                  # Исполнитель
+                act_number TEXT,                # Номер акта
+                request_number TEXT,            # Номер заявки
                 FOREIGN KEY (object_id) REFERENCES objects(id))"""
         ]
         cursor = self.conn.cursor()
@@ -54,24 +60,30 @@ class ConcreteDatabase:
 
 
 class ConcreteApp(tk.Tk):
+    """Главный класс приложения"""
     def __init__(self):
         super().__init__()
-
+        
+        # Инициализация базы данных
         self.db = ConcreteDatabase()
+
         # Проверяем соединение с базой
         cursor = self.db.conn.cursor()
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
         tables = cursor.fetchall()
         print("Доступные таблицы:", tables)  # Для отладки
-            
+
+        # Текущие выбранные ID (для отслеживания выбора в интерфейсе)   
         self.current_org_id = None
         self.current_object_id = None
+
+        # Словарь для хранения ссылок на кнопки
         self.buttons_dict = {}
               
-      
-
+        # Настройка основного окна
         self.title("Учет бетонных работ (prototipe by Kliapich v2.0)")
         self.geometry("1500x600")
+
         # Инициализация базы данных
         self.db = ConcreteDatabase()
         self.current_org_id = None
@@ -88,30 +100,34 @@ class ConcreteApp(tk.Tk):
         self.object_panel_min_height = 100
         self.object_panel_max_height = 400
         
+        # Флаги для изменения размеров панелей
         self.resizing_panel = False
         self.resizing_object_panel = False
         
-        # Остальная инициализация...
+        # Создание элементов интерфейса
         self.create_widgets()
+
+        # Загрузка начальных данных
         self.load_organizations()
         self.update_buttons_state()
 
     
 
     def create_widgets(self):
-        ###################### Главные фреймы ############################
+        """Создание всех элементов интерфейса"""
+        # Левая панель (для организаций и кнопок)
         self.left_panel = ttk.Frame(self, width=self.left_panel_width)
         self.left_panel.pack(side=tk.LEFT, fill=tk.Y, padx=0, pady=5)
         self.left_panel.pack_propagate(False)
         
-        # Разделители для левой панели
+        # Разделитель для изменения ширины левой панели
         self.panel_splitter = ttk.Separator(self, orient=tk.VERTICAL)
         self.panel_splitter.pack(side=tk.LEFT, fill=tk.Y, padx=2)
         self.panel_splitter.bind("<Button-1>", self.start_resize)
         self.panel_splitter.bind("<B1-Motion>", self.resize_panel)
         self.panel_splitter.bind("<ButtonRelease-1>", self.stop_resize)
         
-        # Правая панель
+        # Правая панель (основное содержимое)
         right_panel = ttk.Frame(self)
         right_panel.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=5, pady=5)
         
@@ -123,7 +139,7 @@ class ConcreteApp(tk.Tk):
         self.object_frame = ttk.LabelFrame(object_frame_container, text="Объекты", padding=10)
         self.object_frame.pack(fill=tk.X)
         
-        # Разделитель для панели объектов
+        # Разделитель для изменения высоты панели объектов
         self.object_panel_splitter = ttk.Separator(object_frame_container, orient=tk.HORIZONTAL)
         self.object_panel_splitter.pack(fill=tk.X, pady=2)
         self.object_panel_splitter.bind("<Button-1>", self.start_resize_object_panel)
@@ -147,16 +163,16 @@ class ConcreteApp(tk.Tk):
         self.object_frame.grid_rowconfigure(0, weight=1)
         self.object_frame.grid_columnconfigure(0, weight=1)
         
-        # Нижняя часть правой панели (конструктивы)
+        # Панель контроля бетона
         construction_frame = ttk.LabelFrame(right_panel, text="Контроль", padding=10)
         construction_frame.pack(fill=tk.BOTH, expand=True)
         
     
-        #################### Кнопки управления ##########################
+        # Кнопки управления 
         btn_frame = ttk.LabelFrame(self.left_panel, text="Действия", padding=5)
         btn_frame.pack(fill=tk.X, pady=5)
 
-        # кнопки
+        # Список кнопок с привязкой команд
         buttons = [
             ("+ Организацию", self.add_organization),
             ("- Организацию", self.delete_organization),
@@ -175,12 +191,13 @@ class ConcreteApp(tk.Tk):
             ("Экспорт в Excel", self.export_to_excel)
         ]
 
+        # Создание и упаковка кнопок
         for text, cmd in buttons:
             btn = ttk.Button(btn_frame, text=text, command=cmd)
             btn.pack(fill=tk.X, pady=2)
-            self.buttons_dict[text] = btn
+            self.buttons_dict[text] = btn # Сохраняем ссылки на кнопки
     
-        #################### Таблица организаций #########################
+        # Таблица организаций 
         org_frame = ttk.LabelFrame(self.left_panel, text="Организации", padding=5)
         org_frame.pack(fill=tk.BOTH, expand=True)
         
@@ -339,11 +356,8 @@ class ConcreteApp(tk.Tk):
         else:
             self.construction_tree.heading("selected", text="☒") 
             
-
-        
-    
-
-    ################## Методы для работы с интерфейсом ##################
+   
+        # Методы для работы с интерфейсом
     def start_resize(self, event):
         self.resizing_panel = True
         self.start_x = event.x_root
@@ -391,6 +405,8 @@ class ConcreteApp(tk.Tk):
         cursor = self.db.conn.cursor()
         cursor.execute("SELECT id, name FROM organizations")
         self.org_tree.delete(*self.org_tree.get_children())
+        
+        # Заполнение Treeview данными из БД
         for row in cursor.fetchall():
             self.org_tree.insert("", tk.END, values=(row[1],), iid=row[0])
 
@@ -430,6 +446,7 @@ class ConcreteApp(tk.Tk):
         dialog.title("Добавить организацию")
         dialog.geometry("270x150")
         
+        # Поля для ввода данных
         fields = [
             ("Название:", "name"),
             ("Контакт:", "contact"),
@@ -450,7 +467,7 @@ class ConcreteApp(tk.Tk):
                     (entries['name'].get(), entries['contact'].get(), entries['phone'].get())
                 )
                 self.db.conn.commit()
-                self.refresh_data()
+                self.refresh_data() # Обновляем данные в интерфейсе
                 dialog.destroy()
             except sqlite3.IntegrityError:
                 messagebox.showerror("Ошибка", "Организация с таким названием уже существует")
