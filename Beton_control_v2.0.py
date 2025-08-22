@@ -18,63 +18,198 @@ import os
 import re
 from typing import Optional, List
 import tempfile
-import sqlite3
+import sqlite3  
 from datetime import datetime
-import os
 from docxtpl import DocxTemplate
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, Alignment
+try:
+    import mysql.connector  # type: ignore
+except Exception:
+    mysql = None
+
+
+########################################
+# DB helpers: MySQL wrapper and factory #
+########################################
+
+class MySQLCursorWrapper:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def _adapt(self, query: str) -> str:
+        # Наивная адаптация плейсхолдеров '?' -> '%s'
+        return query.replace('?', '%s')
+
+    def execute(self, query: str, params: tuple = ()):  # noqa: D401
+        return self._cursor.execute(self._adapt(query), params)
+
+    def executemany(self, query: str, seq_of_params):
+        return self._cursor.executemany(self._adapt(query), seq_of_params)
+
+    def fetchall(self):
+        return self._cursor.fetchall()
+
+    def fetchone(self):
+        return self._cursor.fetchone()
+
+    @property
+    def description(self):  # for columns
+        return self._cursor.description
+
+
+class MySQLConnectionWrapper:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def cursor(self):
+        return MySQLCursorWrapper(self._conn.cursor())
+
+    def execute(self, query: str, params: tuple = ()):  # convenience for sqlite-like usage
+        cur = self.cursor()
+        cur.execute(query, params)
+        return cur
+
+    def commit(self):
+        try:
+            self._conn.commit()
+        except Exception:
+            pass
+
+    def close(self):
+        try:
+            self._conn.close()
+        except Exception:
+            pass
+
+
+def get_db_connection(sqlite_path: str = 'concrete.db'):
+    """Возвращает соединение с БД: MySQL (если заданы переменные) или SQLite."""
+    host = os.getenv('mysql.railway.internal')
+    if host and mysql is not None:
+        try:
+            conn = mysql.connector.connect(
+                host=host,
+                port=int(os.getenv('3306')),
+                user=os.getenv('root'),
+                password=os.getenv('PTOFzDoPfnbmiQDkkLNPDPdCsccChcgZ'),
+                database=os.getenv('railway'),
+                autocommit=True,
+            )
+            return MySQLConnectionWrapper(conn), True
+        except Exception as e:
+            print(f"[DB] MySQL connect failed, fallback to SQLite: {e}")
+    # fallback to sqlite
+    return sqlite3.connect(sqlite_path), False
 
 
 class ConcreteDatabase:
     def __init__(self):
-        self.conn = sqlite3.connect('concrete.db')
+        self.conn, self.is_mysql = get_db_connection('concrete.db')
         self.create_tables()
     
     def create_tables(self):
-        scripts = [
-            """CREATE TABLE IF NOT EXISTS organizations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE,
-                contact TEXT,
-                phone TEXT)""",
-            """CREATE TABLE IF NOT EXISTS objects (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                org_id INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                address TEXT,
-                FOREIGN KEY (org_id) REFERENCES organizations(id))""",
-            """CREATE TABLE IF NOT EXISTS constructions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                object_id INTEGER NOT NULL,
-                pour_date TEXT NOT NULL,
-                element TEXT,
-                concrete_class TEXT,
-                frost_resistance TEXT,
-                water_resistance TEXT,
-                supplier TEXT,
-                concrete_passport TEXT,
-                volume_concrete REAL,
-                cubes_count INTEGER,
-                cones_count INTEGER,
-                slump TEXT,
-                temperature TEXT,
-                temp_measurements INTEGER,
-                executor TEXT,
-                act_number TEXT,
-                request_number TEXT,
-                FOREIGN KEY (object_id) REFERENCES objects(id))"""
-        ]
-        cursor = self.conn.cursor()
-        for script in scripts:
-            cursor.execute(script)
-        # Миграция: добавляем колонку 'invoice' в constructions, если отсутствует
-        cursor.execute("PRAGMA table_info(constructions)")
-        columns_info = cursor.fetchall()
-        column_names = [col[1] for col in columns_info]
-        if 'invoice' not in column_names:
-            cursor.execute("ALTER TABLE constructions ADD COLUMN invoice TEXT")
-        self.conn.commit()
+        if getattr(self, 'is_mysql', False):
+            cursor = self.conn.cursor()
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS organizations (
+                  id INT AUTO_INCREMENT PRIMARY KEY,
+                  name VARCHAR(255) NOT NULL UNIQUE,
+                  contact VARCHAR(255),
+                  phone VARCHAR(64)
+                ) ENGINE=InnoDB
+                """
+            )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS objects (
+                  id INT AUTO_INCREMENT PRIMARY KEY,
+                  org_id INT NOT NULL,
+                  name VARCHAR(255) NOT NULL,
+                  address VARCHAR(255),
+                  FOREIGN KEY (org_id) REFERENCES organizations(id)
+                ) ENGINE=InnoDB
+                """
+            )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS constructions (
+                  id INT AUTO_INCREMENT PRIMARY KEY,
+                  object_id INT NOT NULL,
+                  pour_date VARCHAR(32) NOT NULL,
+                  element VARCHAR(255),
+                  concrete_class VARCHAR(64),
+                  frost_resistance VARCHAR(64),
+                  water_resistance VARCHAR(64),
+                  supplier VARCHAR(255),
+                  concrete_passport VARCHAR(255),
+                  volume_concrete DOUBLE,
+                  cubes_count INT,
+                  cones_count INT,
+                  slump VARCHAR(64),
+                  temperature VARCHAR(64),
+                  temp_measurements INT,
+                  executor VARCHAR(255),
+                  act_number VARCHAR(128),
+                  request_number VARCHAR(128),
+                  invoice VARCHAR(128),
+                  FOREIGN KEY (object_id) REFERENCES objects(id)
+                ) ENGINE=InnoDB
+                """
+            )
+            try:
+                cur2 = self.conn.cursor()
+                cur2.execute("SHOW COLUMNS FROM constructions LIKE 'invoice'")
+                if not cur2.fetchone():
+                    cur2.execute("ALTER TABLE constructions ADD COLUMN invoice VARCHAR(128)")
+            except Exception:
+                pass
+            self.conn.commit()
+        else:
+            scripts = [
+                """CREATE TABLE IF NOT EXISTS organizations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    contact TEXT,
+                    phone TEXT)""",
+                """CREATE TABLE IF NOT EXISTS objects (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    org_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    address TEXT,
+                    FOREIGN KEY (org_id) REFERENCES organizations(id))""",
+                """CREATE TABLE IF NOT EXISTS constructions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    object_id INTEGER NOT NULL,
+                    pour_date TEXT NOT NULL,
+                    element TEXT,
+                    concrete_class TEXT,
+                    frost_resistance TEXT,
+                    water_resistance TEXT,
+                    supplier TEXT,
+                    concrete_passport TEXT,
+                    volume_concrete REAL,
+                    cubes_count INTEGER,
+                    cones_count INTEGER,
+                    slump TEXT,
+                    temperature TEXT,
+                    temp_measurements INTEGER,
+                    executor TEXT,
+                    act_number TEXT,
+                    request_number TEXT,
+                    FOREIGN KEY (object_id) REFERENCES objects(id))"""
+            ]
+            cursor = self.conn.cursor()
+            for script in scripts:
+                cursor.execute(script)
+            # Миграция: добавляем колонку 'invoice' в constructions, если отсутствует
+            cursor.execute("PRAGMA table_info(constructions)")
+            columns_info = cursor.fetchall()
+            column_names = [col[1] for col in columns_info]
+            if 'invoice' not in column_names:
+                cursor.execute("ALTER TABLE constructions ADD COLUMN invoice TEXT")
+            self.conn.commit()
 
 
 # =================== Telegram Bot Service ===================
@@ -109,9 +244,9 @@ class TelegramBotService:
         print("[TG] Building application...")
         application = ApplicationBuilder().token(self.token).build()
 
-        # Local DB connection for this thread
+        # Local DB connection for this thread (MySQL if env set, else SQLite)
         try:
-            db_conn = sqlite3.connect(self.db_path)
+            db_conn, _ = get_db_connection(self.db_path)
         except Exception as e:
             print(f"[TG] DB connect error: {e}")
             return
